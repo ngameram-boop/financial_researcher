@@ -2,14 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import os
 import time
 import uuid
 from pathlib import Path
 from typing import Any
 
-import httpx
 import streamlit as st
 from dotenv import load_dotenv
 from openai import OpenAI
@@ -23,10 +21,10 @@ load_dotenv(Path(__file__).resolve().parent / ".env", override=False)
 
 TTL_SECONDS = 900
 RATE_LIMIT = 10
-SEMANTIC_THRESHOLD = 0.94
 MEMORY_TURNS = 12
 MODEL = os.getenv("NEXORA_MODEL") or os.getenv("model") or "openai/gpt-4o-mini"
-EMBED_MODEL = os.getenv("NEXORA_EMBED_MODEL", "jina-embeddings-v3")
+PINECONE_INDEX_NAME = env("PINECONE_INDEX", "munya")
+PINECONE_NAMESPACE_NAME = env("PINECONE_NAMESPACE", "n8nrag")
 
 st.set_page_config(page_title="Nexora AI · Intelligence workspace", page_icon="✳", layout="wide", initial_sidebar_state="collapsed")
 
@@ -45,7 +43,7 @@ def redis_client() -> Redis:
 
 @st.cache_resource(show_spinner=False)
 def llm_client() -> OpenAI:
-    base = env("BIFROST_URL", "http://localhost:8080").rstrip("/")
+    base = env("BIFROST_URL", "http://localhost:9090").rstrip("/")
     if not base.endswith("/v1"):
         base += "/v1"
     return OpenAI(base_url=base, api_key=env("BIFROST_OPENAI_VIRTUALKEY", "bifrost"), timeout=45)
@@ -54,32 +52,12 @@ def llm_client() -> OpenAI:
 @st.cache_resource(show_spinner=False)
 def pinecone_index():
     pc = Pinecone(api_key=env("PINECONE_API_KEY"))
-    return pc.Index(env("PINECONE_INDEX"))
+    return pc.Index(PINECONE_INDEX_NAME)
 
 
-def embed(text: str, task: str = "retrieval.query") -> list[float]:
-    key = env("JINA_API_KEY")
-    if not key:
-        raise RuntimeError("JINA_API_KEY is missing. Add an embedding API key to the root .env file.")
-    response = httpx.post(
-        "https://api.jina.ai/v1/embeddings",
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-        json={"model": EMBED_MODEL, "task": task, "input": [text], "dimensions": 1024, "normalized": True},
-        timeout=30,
-    )
-    response.raise_for_status()
-    return response.json()["data"][0]["embedding"]
-
-
-def cosine(left: list[float], right: list[float]) -> float:
-    if len(left) != len(right) or not left:
-        return 0.0
-    return sum(a * b for a, b in zip(left, right))
-
-
-def keys_for(user_id: str) -> tuple[str, str, str]:
+def keys_for(user_id: str) -> tuple[str, str]:
     safe = hashlib.sha256(user_id.encode()).hexdigest()[:24]
-    return f"nexora:rate:{safe}", f"nexora:memory:{safe}", f"nexora:semantic:{safe}"
+    return f"nexora:rate:{safe}", f"nexora:memory:{safe}"
 
 
 RATE_SCRIPT = """
@@ -107,42 +85,29 @@ def consume_rate_limit(client: Redis, key: str) -> tuple[bool, int, int]:
     return bool(int(result[0])), int(result[1]), int(result[2])
 
 
-def semantic_lookup(client: Redis, key: str, vector: list[float]) -> dict[str, Any] | None:
-    # Keep a small, TTL-bound set of recent embeddings per user. The application
-    # compares them locally so semantic caching works on standard Redis too.
-    entries = client.hgetall(key)
-    best: tuple[float, dict[str, Any]] | None = None
-    for raw in entries.values():
-        try:
-            entry = json.loads(raw)
-            score = cosine(vector, entry["embedding"])
-            if score >= SEMANTIC_THRESHOLD and (best is None or score > best[0]):
-                best = (score, entry)
-        except (ValueError, KeyError, TypeError):
-            continue
-    return best[1] if best else None
-
-
-def semantic_store(client: Redis, key: str, cache_id: str, question: str, vector: list[float], answer: str, sources: list[str]) -> None:
-    client.hset(key, cache_id, json.dumps({"question": question, "embedding": vector, "answer": answer, "sources": sources}))
-    client.expire(key, TTL_SECONDS)
-    # Bound comparison work and Redis memory to the most recent 80 entries.
-    all_keys = client.hkeys(key)
-    if len(all_keys) > 80:
-        client.hdel(key, *all_keys[:-80])
-
-
 def retrieve(question: str) -> list[dict[str, Any]]:
-    matches = pinecone_index().query(
-        vector=embed(question), top_k=5, include_metadata=True,
-        namespace=env("PINECONE_NAMESPACE") or None,
-    ).matches
+    """Use Pinecone's integrated text search; no client-side document embeddings."""
+    try:
+        result = pinecone_index().documents.search(
+            namespace=PINECONE_NAMESPACE_NAME,
+            top_k=5,
+            score_by=[{"type": "embed", "fields": [env("PINECONE_TEXT_FIELD", "text")], "query": question}],
+            include_fields=[env("PINECONE_TEXT_FIELD", "text"), "source", "title", "content", "chunk"],
+        )
+    except AttributeError as exc:
+        raise RuntimeError(
+            "Pinecone text search needs an integrated-embedding document index. "
+            "If munya is a legacy vector index, a query embedding is required to search it."
+        ) from exc
+    records = getattr(result, "result", result)
+    records = getattr(records, "hits", records if isinstance(records, list) else [])
     found = []
-    for item in matches:
-        metadata = item.metadata or {}
-        body = metadata.get("text") or metadata.get("content") or metadata.get("chunk") or metadata.get("page_content") or ""
+    for item in records:
+        fields = getattr(item, "fields", None) or (item.get("fields", {}) if isinstance(item, dict) else {})
+        record_id = getattr(item, "id", None) or getattr(item, "_id", None) or (item.get("_id", "document") if isinstance(item, dict) else "document")
+        body = fields.get(env("PINECONE_TEXT_FIELD", "text")) or fields.get("content") or fields.get("chunk") or fields.get("page_content") or ""
         if body:
-            found.append({"text": str(body), "source": str(metadata.get("source") or metadata.get("title") or item.id), "score": float(item.score or 0)})
+            found.append({"text": str(body), "source": str(fields.get("source") or fields.get("title") or record_id), "score": float(getattr(item, "score", 0) or (item.get("score", 0) if isinstance(item, dict) else 0))})
     return found
 
 
@@ -162,7 +127,7 @@ def generate(question: str, context: list[dict[str, Any]], history: list[dict[st
 
 def status() -> tuple[bool, bool, bool]:
     checks = []
-    for check in (lambda: redis_client().ping(), lambda: bool(env("PINECONE_API_KEY") and env("PINECONE_INDEX")), lambda: bool(env("BIFROST_URL"))):
+    for check in (lambda: redis_client().ping(), lambda: bool(env("PINECONE_API_KEY")), lambda: bool(env("BIFROST_OPENAI_VIRTUALKEY"))):
         try:
             checks.append(bool(check()))
         except Exception:
@@ -255,24 +220,16 @@ if prompt:
     with st.chat_message("assistant", avatar="✳"):
         try:
             redis = redis_client()
-            rate_key, memory_key, semantic_key = keys_for(st.session_state.nexora_id)
+            rate_key, memory_key = keys_for(st.session_state.nexora_id)
             allowed, used, retry = consume_rate_limit(redis, rate_key)
             if not allowed:
                 st.warning(f"You’ve reached the 10 request limit for this 15 minute window. Try again in about {retry} seconds.")
             else:
-                query_vector = embed(prompt)
-                cached = semantic_lookup(redis, semantic_key, query_vector)
-                if cached:
-                    answer = cached["answer"]
-                    sources = cached.get("sources", [])
-                    st.caption("✦ Semantic cache · answered instantly")
-                else:
-                    documents = retrieve(prompt)
-                    past = redis.lrange(memory_key, 0, MEMORY_TURNS * 2 - 1)
-                    history = [json.loads(item) for item in reversed(past)]
-                    answer = generate(prompt, documents, history)
-                    sources = list(dict.fromkeys(item["source"] for item in documents))
-                    semantic_store(redis, semantic_key, uuid.uuid4().hex, prompt, query_vector, answer, sources)
+                documents = retrieve(prompt)
+                past = redis.lrange(memory_key, 0, MEMORY_TURNS * 2 - 1)
+                history = [json.loads(item) for item in reversed(past)]
+                answer = generate(prompt, documents, history)
+                sources = list(dict.fromkeys(item["source"] for item in documents))
                 st.markdown(answer)
                 if sources:
                     st.caption("Sources · " + " · ".join(sources))
@@ -290,7 +247,7 @@ with st.expander("Connection status & session controls", expanded=False):
     c2.markdown(("🟢" if pinecone_configured else "🟠") + " **Pinecone config**")
     c3.markdown(("🟢" if bifrost_configured else "🟠") + " **Bifrost config**")
     c4.caption("Limit: 10 / 15 min · TTL: 900 sec")
-    st.caption("Pinecone namespace and index are read from the root .env. Redis short term memory is scoped to this browser session and expires after 900 seconds.")
+    st.caption(f"Pinecone · {PINECONE_INDEX_NAME} / {PINECONE_NAMESPACE_NAME} · Bifrost · {env('BIFROST_URL', 'http://localhost:9090')} · Redis short term memory expires after 900 seconds.")
     if st.button("Start a fresh conversation", key="reset_nexora"):
         st.session_state.pop("messages", None)
         st.session_state.pop("nexora_id", None)
