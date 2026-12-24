@@ -450,3 +450,5 @@ with st.expander("Connection status & session controls", expanded=False):
         st.session_state.pop("messages", None)
         st.session_state.pop("nexora_id", None)
         st.rerun()
+
+        ## 
