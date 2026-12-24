@@ -166,8 +166,6 @@ canvas#nexora-sky { position:fixed; inset:0; width:100%; height:100%; z-index:0;
 .chat-heading strong { font-size:13px;letter-spacing:-.02em; }
 .chat-heading span { color:#71817b;font:9px 'DM Mono',monospace;letter-spacing:.08em;text-transform:uppercase; }
 .stChatMessage { background:transparent!important;border-bottom:1px solid rgba(255,255,255,.04); }
-.stChatInput textarea { background:#101a1a!important;border:1px solid #273735!important;border-radius:13px!important;color:#edf3ee!important; }
-.stChatInput textarea:focus { border-color:#8dbd68!important;box-shadow:0 0 0 1px #8dbd6844!important; }
 .stButton button { background:#c7f36a!important;color:#0a1711!important;border:0!important;border-radius:10px!important;font-weight:800!important; }
 .stButton button:hover { background:#d6ff82!important;box-shadow:0 0 22px #c7f36a33!important; }
 .stAlert { border-radius:12px!important; }
@@ -209,7 +207,34 @@ for message in st.session_state.messages:
         if message.get("sources"):
             st.caption("Sources · " + " · ".join(message["sources"]))
 
-prompt = st.chat_input("Describe a process you want to improve…")
+st.html("""
+<style>
+.st-key-nexora_chat_input textarea {
+  color:#eef7ef!important;
+  background:linear-gradient(135deg,#132321,#0b1414)!important;
+  border:1px solid #38544a!important;
+  border-radius:16px!important;
+  box-shadow:inset 0 1px 0 rgba(210,255,224,.05),0 8px 28px rgba(0,0,0,.24)!important;
+  min-height:56px!important;
+  padding:16px 18px!important;
+  transition:border-color .2s ease,box-shadow .2s ease,background .2s ease!important;
+}
+.st-key-nexora_chat_input textarea::placeholder {color:#91a49a!important;opacity:1!important}
+.st-key-nexora_chat_input textarea:focus {
+  background:linear-gradient(135deg,#152a25,#0d1917)!important;
+  border-color:#a9dc62!important;
+  box-shadow:0 0 0 3px rgba(169,220,98,.13),0 10px 32px rgba(0,0,0,.32)!important;
+}
+.st-key-nexora_chat_input button {
+  background:linear-gradient(135deg,#c7f36a,#64d9bc)!important;
+  border:0!important;
+  border-radius:12px!important;
+  box-shadow:0 4px 16px rgba(120,208,137,.2)!important;
+}
+.st-key-nexora_chat_input button:hover {filter:brightness(1.08);transform:translateY(-1px)}
+</style>
+""")
+prompt = st.chat_input("Describe a process you want to improve…", key="nexora_chat_input")
 if prompt:
     st.session_state.messages.append({"role": "user", "content": prompt})
     with st.chat_message("user"):

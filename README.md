@@ -24,8 +24,11 @@ From the repository root:
 
 ```powershell
 py -m pip install -r Nexora/requirements.txt
-py -m streamlit run Nexora/app.py
+Set-Location Nexora
+py -m streamlit run app.py
 ```
+
+Run Streamlit from the `Nexora` folder so it loads Nexora's local dark theme and styles the fixed chat input bar to match the workspace.
 
 Redis can use the existing `01. RESOURCES REDIS/docker-compose.yml` setup. Start that Redis service separately if it is not already running. Bifrost should be reachable at the configured URL and have a provider/model configured.
 
