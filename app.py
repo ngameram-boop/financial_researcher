@@ -22,12 +22,8 @@ load_dotenv(Path(__file__).resolve().parent / ".env", override=False)
 TTL_SECONDS = 900
 RATE_LIMIT = 10
 MEMORY_TURNS = 12
-<<<<<<< Updated upstream
-MODEL = os.getenv("NEXORA_MODEL") or os.getenv("model") or "openai/gpt-4o-mini"
-=======
 MODEL = os.getenv("BIFROST_MODEL")
 EMBED_MODEL = os.getenv("NEXORA_EMBED_MODEL", "openai/text-embedding-3-small")
->>>>>>> Stashed changes
 PINECONE_INDEX_NAME = os.getenv("PINECONE_INDEX", "munya")
 PINECONE_NAMESPACE_NAME = os.getenv("PINECONE_NAMESPACE", "n8nrag")
 
