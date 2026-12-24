@@ -23,8 +23,8 @@ TTL_SECONDS = 900
 RATE_LIMIT = 10
 MEMORY_TURNS = 12
 MODEL = os.getenv("NEXORA_MODEL") or os.getenv("model") or "openai/gpt-4o-mini"
-PINECONE_INDEX_NAME = env("PINECONE_INDEX", "munya")
-PINECONE_NAMESPACE_NAME = env("PINECONE_NAMESPACE", "n8nrag")
+PINECONE_INDEX_NAME = os.getenv("PINECONE_INDEX", "munya")
+PINECONE_NAMESPACE_NAME = os.getenv("PINECONE_NAMESPACE", "n8nrag")
 
 st.set_page_config(page_title="Nexora AI · Intelligence workspace", page_icon="✳", layout="wide", initial_sidebar_state="collapsed")
 
