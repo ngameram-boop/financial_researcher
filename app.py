@@ -23,6 +23,7 @@ TTL_SECONDS = 900
 RATE_LIMIT = 10
 MEMORY_TURNS = 12
 MODEL = os.getenv("NEXORA_MODEL") or os.getenv("model") or "openai/gpt-4o-mini"
+EMBED_MODEL = os.getenv("NEXORA_EMBED_MODEL", "openai/text-embedding-3-small")
 PINECONE_INDEX_NAME = os.getenv("PINECONE_INDEX", "munya")
 PINECONE_NAMESPACE_NAME = os.getenv("PINECONE_NAMESPACE", "n8nrag")
 
@@ -53,6 +54,12 @@ def llm_client() -> OpenAI:
 def pinecone_index():
     pc = Pinecone(api_key=env("PINECONE_API_KEY"))
     return pc.Index(PINECONE_INDEX_NAME)
+
+
+def embed_query(text: str) -> list[float]:
+    """Create a query vector through Bifrost using the index's embedding model."""
+    response = llm_client().embeddings.create(model=EMBED_MODEL, input=[text])
+    return response.data[0].embedding
 
 
 def keys_for(user_id: str) -> tuple[str, str]:
@@ -86,28 +93,19 @@ def consume_rate_limit(client: Redis, key: str) -> tuple[bool, int, int]:
 
 
 def retrieve(question: str) -> list[dict[str, Any]]:
-    """Use Pinecone's integrated text search; no client-side document embeddings."""
-    try:
-        result = pinecone_index().documents.search(
-            namespace=PINECONE_NAMESPACE_NAME,
-            top_k=5,
-            score_by=[{"type": "embed", "fields": [env("PINECONE_TEXT_FIELD", "text")], "query": question}],
-            include_fields=[env("PINECONE_TEXT_FIELD", "text"), "source", "title", "content", "chunk"],
-        )
-    except AttributeError as exc:
-        raise RuntimeError(
-            "Pinecone text search needs an integrated-embedding document index. "
-            "If munya is a legacy vector index, a query embedding is required to search it."
-        ) from exc
-    records = getattr(result, "result", result)
-    records = getattr(records, "hits", records if isinstance(records, list) else [])
+    """Search the existing legacy vector index with a compatible query vector."""
+    result = pinecone_index().query(
+        vector=embed_query(question),
+        top_k=5,
+        include_metadata=True,
+        namespace=PINECONE_NAMESPACE_NAME,
+    )
     found = []
-    for item in records:
-        fields = getattr(item, "fields", None) or (item.get("fields", {}) if isinstance(item, dict) else {})
-        record_id = getattr(item, "id", None) or getattr(item, "_id", None) or (item.get("_id", "document") if isinstance(item, dict) else "document")
-        body = fields.get(env("PINECONE_TEXT_FIELD", "text")) or fields.get("content") or fields.get("chunk") or fields.get("page_content") or ""
+    for item in result.matches:
+        fields = item.metadata or {}
+        body = fields.get("text") or fields.get("content") or fields.get("chunk") or fields.get("page_content") or ""
         if body:
-            found.append({"text": str(body), "source": str(fields.get("source") or fields.get("title") or record_id), "score": float(getattr(item, "score", 0) or (item.get("score", 0) if isinstance(item, dict) else 0))})
+            found.append({"text": str(body), "source": str(fields.get("source") or fields.get("title") or item.id), "score": float(item.score or 0)})
     return found
 
 
@@ -177,18 +175,17 @@ canvas#nexora-sky { position:fixed; inset:0; width:100%; height:100%; z-index:0;
 </style>
 """, unsafe_allow_html=True)
 
-st.components.v1.html("""
+st.html("""
 <canvas id="sky" style="position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none"></canvas>
 <script>
 (() => {
- const frame=window.frameElement; if(frame){Object.assign(frame.style,{position:'fixed',inset:'0',width:'100vw',height:'100vh',border:'0',zIndex:'1',pointerEvents:'none'});}
  const canvas=document.getElementById('sky'),ctx=canvas.getContext('2d'); let w,h,dpr,points=[],mouse={x:-1000,y:-1000};
  function resize(){dpr=Math.min(devicePixelRatio||1,2);w=innerWidth;h=innerHeight;canvas.width=w*dpr;canvas.height=h*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);points=Array.from({length:Math.floor(w*h/11500)},()=>({x:Math.random()*w,y:Math.random()*h,vx:(Math.random()-.5)*.24,vy:(Math.random()-.5)*.24,r:Math.random()*1.5+.5,p:Math.random()*6.28}));}
  function draw(){ctx.clearRect(0,0,w,h);for(let i=0;i<points.length;i++){const a=points[i];a.x+=a.vx;a.y+=a.vy;a.p+=.015;if(a.x<0||a.x>w)a.vx*=-1;if(a.y<0||a.y>h)a.vy*=-1;const dx=mouse.x-a.x,dy=mouse.y-a.y,dist=Math.hypot(dx,dy);if(dist<120&&dist>0){a.x-=dx/dist*.2;a.y-=dy/dist*.2}ctx.beginPath();ctx.arc(a.x,a.y,a.r+Math.sin(a.p)*.35,0,Math.PI*2);ctx.fillStyle='rgba(193,239,176,'+(.22+Math.sin(a.p)*.1)+')';ctx.fill();for(let j=i+1;j<points.length;j++){const b=points[j],dd=Math.hypot(a.x-b.x,a.y-b.y);if(dd<100){ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.strokeStyle='rgba(114,205,173,'+(.095*(1-dd/100))+')';ctx.stroke()}}}requestAnimationFrame(draw)}
  addEventListener('resize',resize);window.parent.addEventListener('mousemove',e=>{mouse.x=e.clientX;mouse.y=e.clientY});resize();requestAnimationFrame(draw);
 })();
 </script>
-""", height=1, scrolling=False)
+""", unsafe_allow_javascript=True)
 
 redis_ok, pinecone_configured, bifrost_configured = status()
 st.markdown("<div class='topbar'><div class='brand'><div class='brand-icon'>✳</div><div>NEXORA<small>AI technology</small></div></div><div class='top-right'>Intelligence workspace&nbsp;&nbsp; · &nbsp;&nbsp;Harare / Africa</div></div>", unsafe_allow_html=True)
@@ -207,7 +204,7 @@ if "nexora_id" not in st.session_state:
     st.session_state.messages = [{"role": "assistant", "content": "Welcome to Nexora. What would you like to make simpler today? I can help explore AI automation, workflow improvements, or practical next steps for your organisation."}]
 
 for message in st.session_state.messages:
-    with st.chat_message(message["role"], avatar="✳" if message["role"] == "assistant" else "◉"):
+    with st.chat_message(message["role"]):
         st.markdown(message["content"])
         if message.get("sources"):
             st.caption("Sources · " + " · ".join(message["sources"]))
@@ -215,9 +212,9 @@ for message in st.session_state.messages:
 prompt = st.chat_input("Describe a process you want to improve…")
 if prompt:
     st.session_state.messages.append({"role": "user", "content": prompt})
-    with st.chat_message("user", avatar="◉"):
+    with st.chat_message("user"):
         st.markdown(prompt)
-    with st.chat_message("assistant", avatar="✳"):
+    with st.chat_message("assistant"):
         try:
             redis = redis_client()
             rate_key, memory_key = keys_for(st.session_state.nexora_id)
