@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
 from openai import OpenAI
@@ -31,9 +32,13 @@ PINECONE_INDEX_NAME = os.getenv("PINECONE_INDEX", "munya")
 PINECONE_NAMESPACE_NAME = os.getenv("PINECONE_NAMESPACE", "n8nrag")
 STOCK_WEBHOOK_ID = "e6b3f1d2-9a44-4b77-8c3a-5f209b7ae411"
 
+BRAND = "QYOIR"
+STAFF = ["Munyaradzi Ngamera", "Takudzwa Machiya", "Brad Manangazira"]
+SALES_WEBHOOK_ID = "229f8124-3d13-4de9-b894-8ce81828a169"
+
 st.set_page_config(
-    page_title="Nexora · Stock intelligence",
-    page_icon="✳",
+    page_title=f"{BRAND} · Business workspace",
+    page_icon=":material/storefront:",
     layout="wide",
     initial_sidebar_state="collapsed",
 )
@@ -45,8 +50,10 @@ def env(name: str, default: str = "") -> str:
 
 N8N_WEBHOOK_URL = env(
     "N8N_WEBHOOK_URL",
-    f"http://localhost:5678/webhook/{STOCK_WEBHOOK_ID}",
+    f"https://n8n.srv1979445.hstgr.cloud/webhook/{STOCK_WEBHOOK_ID}",
 )
+
+SALES_WEBHOOK_URL = env("N8N_SALES_WEBHOOK_URL", f"https://n8n.srv1979445.hstgr.cloud/webhook/{SALES_WEBHOOK_ID}")
 
 
 @st.cache_resource(show_spinner=False)
@@ -138,7 +145,7 @@ def retrieve(question: str) -> list[dict[str, Any]]:
 def generate(question: str, context: list[dict[str, Any]], history: list[dict[str, str]]) -> str:
     excerpts = "\n\n".join(f"[Source: {item['source']}]\n{item['text']}" for item in context)
     system = (
-        "You are Nexora, the practical AI automation guide for Nexora AI Technology. "
+        f"You are the practical AI automation guide for {BRAND} AI Technologies (formerly Nexora). "
         "You answer questions about the company and its services, AI automation, agents, n8n workflows, data intelligence, and modern software for Zimbabwe and Africa. "
         "This assistant answers questions only. It must not record, submit, change, or approve stock counts. "
         "Be clear, warm, specific, and concise. Ground company-specific answers in retrieved context. "
@@ -236,75 +243,35 @@ def status() -> tuple[bool, bool, bool]:
 st.markdown(
     """
 <style>
-@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap');
-:root { --ink:#e8eee9; --muted:#8c9b96; --line:rgba(181,208,191,.13); --lime:#c7f36a; --mint:#64d9bc; }
-html,body,[class*="css"] { font-family:'Manrope',sans-serif; }
-.stApp { color:var(--ink); background:radial-gradient(ellipse at 78% 0%,#122a29 0%,transparent 42%),radial-gradient(ellipse at 6% 78%,#18241c 0%,transparent 38%),#080e10; }
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+:root { --ink:#0F172A; --muted:#475569; --line:#E2E8F0; --blue:#1E40AF; }
+html,body,.stApp,button,input,textarea { font-family:'Plus Jakarta Sans',sans-serif; }
+.stApp { background:#F8FAFC; color:var(--ink); }
 #MainMenu, footer, header { visibility:hidden; }
-.block-container { max-width:1420px; padding:1.15rem 2.2rem 3.5rem; position:relative; z-index:2; }
-.topbar { display:flex; align-items:center; justify-content:space-between; padding:8px 0 20px; border-bottom:1px solid var(--line); }
-.brand { display:flex; align-items:center; gap:12px; font-weight:800; letter-spacing:-.05em; font-size:19px; }
-.brand-icon { display:grid; place-items:center; width:34px;height:34px;border-radius:12px;background:linear-gradient(135deg,#c7f36a,#64d9bc);color:#07120f;font-size:19px;box-shadow:0 0 28px #86e8a522; }
-.brand small { display:block; color:var(--muted); font-weight:500; letter-spacing:.12em; text-transform:uppercase; font-size:8px; margin-top:-2px; }
-.top-right { color:var(--muted); font:10px 'DM Mono',monospace; letter-spacing:.1em; text-transform:uppercase; }
-.workspace-hero { position:relative; overflow:hidden; display:flex; justify-content:space-between; align-items:center; gap:28px; padding:28px 30px; margin:24px 0 18px; border:1px solid rgba(181,208,191,.15); border-radius:20px; background:linear-gradient(112deg,rgba(18,35,32,.94),rgba(10,18,19,.9) 65%,rgba(19,42,36,.8)); animation:rise .42s ease-out both; }
-.workspace-hero:after { content:'';position:absolute;right:-75px;top:-140px;width:360px;height:360px;border:1px solid rgba(199,243,106,.09);border-radius:50%;box-shadow:0 0 0 34px rgba(199,243,106,.025),0 0 0 70px rgba(100,217,188,.018);pointer-events:none; }
-.eyebrow { color:var(--lime);font:10px 'DM Mono',monospace;letter-spacing:.15em;text-transform:uppercase;margin-bottom:12px; }
-.workspace-hero h1 { font-size:clamp(29px,4vw,44px);line-height:1.04;letter-spacing:-.06em;margin:0;color:#f0f5f0; }
-.workspace-hero h1 span { color:var(--lime); }
-.workspace-hero p { color:#9baaa3;font-size:13px;max-width:610px;line-height:1.65;margin:10px 0 0; }
-.hero-pulse { position:relative;z-index:1;min-width:202px;padding:14px 16px;border:1px solid var(--line);border-radius:15px;background:#091110a8; }
-.pulse-label { color:var(--muted);font:9px 'DM Mono',monospace;text-transform:uppercase;letter-spacing:.12em; }
-.pulse-value { margin-top:9px;color:#dce9e2;font-size:11px; }
-.live-dot { display:inline-block;width:7px;height:7px;border-radius:50%;background:#b8ed5c;box-shadow:0 0 11px #b8ed5c;margin-right:8px;animation:pulse 1.8s ease-in-out infinite; }
-.workspace-nav { margin:5px 0 22px; }
-.panel-title { color:#e5eee8;font-size:15px;font-weight:800;letter-spacing:-.02em;margin:0 0 4px; }
-.panel-copy { color:#91a19a;font-size:11px;line-height:1.55;margin:0 0 14px; }
-.stock-surface { border:1px solid rgba(181,208,191,.14);border-radius:17px;background:linear-gradient(145deg,rgba(17,27,27,.94),rgba(10,16,18,.94));padding:18px 19px; }
-.stock-line-head { color:#8e9e97;font:9px 'DM Mono',monospace;text-transform:uppercase;letter-spacing:.1em;margin:4px 0 5px; }
-.motion-card { animation:rise .38s ease-out both; }
-.motion-card:nth-child(2) { animation-delay:.05s; }
-.motion-card:nth-child(3) { animation-delay:.1s; }
-.motion-card:nth-child(4) { animation-delay:.15s; }
-.helper-card { border:1px solid rgba(181,208,191,.12);border-radius:14px;padding:15px;background:linear-gradient(145deg,rgba(19,33,30,.86),rgba(11,18,19,.9)); }
-.helper-label { color:#8e9e97;font:9px 'DM Mono',monospace;text-transform:uppercase;letter-spacing:.12em; }
-.helper-value { color:#ecf3ed;font-size:21px;font-weight:800;letter-spacing:-.04em;margin-top:8px; }
-.helper-note { color:#8c9b96;font-size:10px;margin-top:4px; }
-.submit-panel { border-color:rgba(199,243,106,.24);background:radial-gradient(ellipse at 100% 0%,rgba(120,176,80,.11),transparent 54%),linear-gradient(145deg,#101d1b,#0b1214); }
-.recent-item { padding:12px 0;border-bottom:1px solid rgba(181,208,191,.08); }
-.recent-item:last-child { border-bottom:0; }
-.recent-title { color:#e5eee8;font-size:11px;font-weight:700; }
-.recent-meta { color:#81918a;font:9px 'DM Mono',monospace;margin-top:4px; }
-.chat-heading { display:flex;justify-content:space-between;align-items:center;margin:8px 0 12px; }
-.chat-heading span { color:#71817b;font:9px 'DM Mono',monospace;letter-spacing:.08em;text-transform:uppercase; }
-.stChatMessage { background:transparent!important;border-bottom:1px solid rgba(255,255,255,.04); }
-.stButton button { background:#c7f36a!important;color:#0a1711!important;border:0!important;border-radius:10px!important;font-weight:800!important;transition:transform .18s ease,filter .18s ease,box-shadow .18s ease!important; }
-.stButton button:hover { background:#d6ff82!important;box-shadow:0 0 22px #c7f36a33!important;transform:translateY(-1px); }
-.stAlert { border-radius:12px!important; }
-@keyframes rise { from { opacity:0;transform:translateY(10px) } to { opacity:1;transform:translateY(0) } }
-@keyframes pulse { 0%,100% { opacity:1;box-shadow:0 0 11px #b8ed5c } 50% { opacity:.55;box-shadow:0 0 4px #b8ed5c } }
-@media (prefers-reduced-motion: reduce) { *,*::before,*::after { animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important; } }
-@media(max-width:850px) { .block-container {padding:1rem 1rem 3rem}.workspace-hero {align-items:flex-start;flex-direction:column;padding:22px 20px}.hero-pulse {width:100%}.top-right {display:none} }
+.block-container { max-width:1180px; padding:1.25rem 1.5rem 7rem; }
+.topbar { display:flex; justify-content:space-between; align-items:center; background:#fff; border:1px solid var(--line); border-radius:16px; padding:14px 20px; }
+.brand { font-weight:800; font-size:20px; color:var(--ink); }
+.brand b { display:inline-block; width:12px; height:12px; border-radius:4px; background:var(--blue); margin-right:10px; }
+.top-right { color:var(--muted); font-size:13px; }
+.hero { margin:28px 0 18px; }
+.hero h1 { font-size:clamp(28px,4vw,40px); letter-spacing:-.035em; margin:0; padding:0; color:var(--ink); }
+.hero p { color:var(--muted); margin:8px 0 0; }
+.panel-title { font-size:17px; font-weight:700; }
+.panel-copy, .stock-line-head, .recent-meta { color:var(--muted); font-size:13px; margin:2px 0 12px; }
+.recent-item { padding:10px 0; border-bottom:1px solid var(--line); }
+.recent-title { font-weight:700; font-size:14px; }
+[data-testid="stMetric"], [data-testid="stVerticalBlockBorderWrapper"] { background:#fff; border-radius:16px; box-shadow:0 4px 18px rgba(15,23,42,.04); }
+.stButton button { min-height:44px; font-weight:600; transition:transform .18s ease, box-shadow .18s ease; }
+.stButton button:hover { transform:translateY(-1px); box-shadow:0 8px 18px rgba(30,64,175,.16); }
+.st-key-chat_fab { position:fixed; right:24px; bottom:24px; z-index:999; width:auto!important; }
+.st-key-chat_fab button { background:var(--blue); color:#fff; border:0; border-radius:999px; min-height:56px; padding:0 24px; box-shadow:0 12px 30px rgba(30,64,175,.35); }
+.st-key-chat_fab button:hover { background:#1D4ED8; color:#fff; }
+[data-testid="stPopoverBody"] { width:min(420px,calc(100vw - 32px)); border-radius:18px; }
+@media (max-width:700px) { .top-right { display:none; } .block-container { padding:1rem 1rem 7rem; } .st-key-chat_fab { right:16px; bottom:16px; } }
+@media (prefers-reduced-motion: reduce) { * { transition:none!important; animation:none!important; } }
 </style>
 """,
     unsafe_allow_html=True,
-)
-
-st.html(
-    """
-<canvas id="nexora-sky" aria-hidden="true" style="position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:0;opacity:.68"></canvas>
-<script>
-(() => {
- const canvas=document.getElementById('nexora-sky');
- if(window.matchMedia('(prefers-reduced-motion: reduce)').matches){canvas.style.display='none';return;}
- const ctx=canvas.getContext('2d');let w,h,dpr,points=[],mouse={x:-1000,y:-1000};
- function resize(){dpr=Math.min(devicePixelRatio||1,2);w=innerWidth;h=innerHeight;canvas.width=w*dpr;canvas.height=h*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);points=Array.from({length:Math.floor(w*h/15500)},()=>({x:Math.random()*w,y:Math.random()*h,vx:(Math.random()-.5)*.2,vy:(Math.random()-.5)*.2,r:Math.random()*1.4+.45,p:Math.random()*6.28}));}
- function draw(){ctx.clearRect(0,0,w,h);for(let i=0;i<points.length;i++){const a=points[i];a.x+=a.vx;a.y+=a.vy;a.p+=.012;if(a.x<0||a.x>w)a.vx*=-1;if(a.y<0||a.y>h)a.vy*=-1;const dx=mouse.x-a.x,dy=mouse.y-a.y,dist=Math.hypot(dx,dy);if(dist<115&&dist>0){a.x-=dx/dist*.17;a.y-=dy/dist*.17}ctx.beginPath();ctx.arc(a.x,a.y,a.r+Math.sin(a.p)*.3,0,Math.PI*2);ctx.fillStyle='rgba(193,239,176,'+(.2+Math.sin(a.p)*.08)+')';ctx.fill();for(let j=i+1;j<points.length;j++){const b=points[j],dd=Math.hypot(a.x-b.x,a.y-b.y);if(dd<92){ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.strokeStyle='rgba(114,205,173,'+(.075*(1-dd/92))+')';ctx.stroke()}}}requestAnimationFrame(draw)}
- addEventListener('resize',resize);window.parent.addEventListener('mousemove',e=>{mouse.x=e.clientX;mouse.y=e.clientY});resize();requestAnimationFrame(draw);
-})();
-</script>
-""",
-    unsafe_allow_javascript=True,
 )
 
 if "nexora_id" not in st.session_state:
@@ -313,13 +280,13 @@ if "messages" not in st.session_state:
     st.session_state.messages = [
         {
             "role": "assistant",
-            "content": "Welcome to Nexora. Ask me a question about AI automation, smarter operations, or the company’s services.",
+            "content": f"Welcome to {BRAND}. Ask me a question about AI automation, smarter operations, or the company’s services.",
         }
     ]
 if "stock_rows" not in st.session_state:
     st.session_state.stock_rows = empty_stock_rows()
 if "stock_header" not in st.session_state:
-    st.session_state.stock_header = {"recorded_by": "", "date": dt.date.today()}
+    st.session_state.stock_header = {"recorded_by": None, "date": dt.date.today()}
 if "stock_recorded_by" not in st.session_state:
     st.session_state.stock_recorded_by = st.session_state.stock_header["recorded_by"]
 if "stock_date" not in st.session_state:
@@ -336,35 +303,85 @@ if st.session_state.pop("stocktake_reset_pending", False):
 
 redis_ok, pinecone_configured, bifrost_configured = status()
 st.markdown(
-    "<div class='topbar'><div class='brand'><div class='brand-icon'>✳</div><div>NEXORA<small>AI technology</small></div></div><div class='top-right'>Inventory intelligence &nbsp;·&nbsp; Zimbabwe / Africa</div></div>",
-    unsafe_allow_html=True,
-)
-st.markdown(
-    "<div class='workspace-hero'><div><div class='eyebrow'>Stock intelligence / Workspace 01</div><h1>Count with clarity.<br><span>Move with confidence.</span></h1><p>Capture what is on the shelf, check the value as you go, and send a clean stocktake straight to your Google Sheet.</p></div><div class='hero-pulse'><div class='pulse-label'>Count session</div><div class='pulse-value'><i class='live-dot'></i>Ready for entries</div></div></div>",
+    f"<div class='topbar'><div class='brand'><b></b>{BRAND}</div><div class='top-right'>Sales &amp; inventory workspace · Zimbabwe</div></div>"
+    "<div class='hero'><h1>Run your shop with clarity</h1><p>Record sales and count stock. Every entry goes straight to your n8n workflows.</p></div>",
     unsafe_allow_html=True,
 )
 
 workspace = st.segmented_control(
-    "Workspace",
-    ["Stock taking", "Ask Nexora"],
-    default="Stock taking",
-    key="nexora_workspace",
-    label_visibility="collapsed",
-    width="stretch",
+    "Workspace", ["Sales", "Stock taking"], default="Sales",
+    key="nexora_workspace", label_visibility="collapsed", width="stretch",
 )
 
 
+def render_sales() -> None:
+    version = st.session_state.setdefault("sale_version", 0)
+    sale_id = st.session_state.setdefault("sale_id", str(uuid.uuid4()))
+    if notice := st.session_state.pop("sale_notice", None):
+        st.success(notice)
+    left, right = st.columns([2, 1], gap="medium")
+    with left, st.container(border=True):
+        st.markdown("<div class='panel-title'>New sale</div><div class='panel-copy'>Add a row for each product sold.</div>", unsafe_allow_html=True)
+        cashier = st.selectbox("Cashier", STAFF, index=None, placeholder="Choose your name", key="sale_cashier")
+        rows = st.data_editor(
+            pd.DataFrame([{"product": "", "quantity": 1, "unit_price": 0.0}]),
+            key=f"sale_editor_{version}", num_rows="dynamic", hide_index=True, width="stretch",
+            column_config={
+                "product": st.column_config.TextColumn("Product", width="large"),
+                "quantity": st.column_config.NumberColumn("Qty", min_value=1, step=1, default=1),
+                "unit_price": st.column_config.NumberColumn("Unit price", min_value=0.0, step=0.01, format="%.2f", default=0.0),
+            },
+        )
+
+    items, errors = [], []
+    for number, row in enumerate(rows.to_dict("records"), start=1):
+        product = "" if pd.isna(row["product"]) else str(row["product"]).strip()
+        quantity = 0 if pd.isna(row["quantity"]) else int(row["quantity"])
+        price = 0.0 if pd.isna(row["unit_price"]) else float(row["unit_price"])
+        if not product and price == 0:
+            continue
+        if not product or quantity <= 0 or price <= 0:
+            errors.append(f"Row {number}: enter a product, quantity and price.")
+            continue
+        items.append({"product": product, "quantity": quantity, "unit_price": round(price, 2), "line_total": round(quantity * price, 2)})
+    total = round(sum(item["line_total"] for item in items), 2)
+
+    with right, st.container(border=True):
+        st.metric("Sale total", f"{total:,.2f}")
+        st.caption(f"{len(items)} product lines · {sum(i['quantity'] for i in items):,} units")
+        clicked = st.button("Complete sale", type="primary", width="stretch", icon=":material/check_circle:", disabled=not items)
+
+    if clicked:
+        if not cashier:
+            errors.insert(0, "Enter the cashier name.")
+        if errors:
+            st.error("\n\n".join(errors))
+            return
+        payload = {
+            "transaction_id": sale_id, "cashier": cashier,
+            "timestamp": dt.datetime.now().astimezone().isoformat(),
+            "items": items, "item_count": len(items), "total": total,
+        }
+        try:
+            with st.spinner("Sending sale…"):
+                httpx.post(SALES_WEBHOOK_URL, json=payload, timeout=45).raise_for_status()
+        except Exception as exc:
+            st.error(f"The sale was not confirmed: {exc}. Your entries are still here. Check the sheet before retrying.")
+            return
+        st.session_state.sale_notice = f"Sale of {total:,.2f} sent to n8n · {sale_id[:8]}"
+        st.session_state.sale_version += 1
+        del st.session_state["sale_id"]
+        st.rerun()
+
+
 def render_stocktaking() -> None:
-    st.markdown("<div class='panel-title'>New stocktake</div><div class='panel-copy'>Enter the person counting and add one line for every product. The RAG assistant is kept in its own question-only workspace.</div>", unsafe_allow_html=True)
+    st.markdown("<div class='panel-title'>New stocktake</div><div class='panel-copy'>Enter the person counting and add one line for every product.</div>", unsafe_allow_html=True)
 
     first, second = st.columns([1.5, 1], gap="medium")
     with first:
-        recorded_by = st.text_input(
-            "Recorded by",
-            placeholder="Name of the person doing the count",
-            key="stock_recorded_by",
-            on_change=update_stock_header,
-            args=("recorded_by",),
+        recorded_by = st.selectbox(
+            "Recorded by", STAFF, index=None, placeholder="Choose your name",
+            key="stock_recorded_by", on_change=update_stock_header, args=("recorded_by",),
         )
     with second:
         stock_date = st.date_input(
@@ -473,7 +490,7 @@ def render_stocktaking() -> None:
 
     if submitted:
         clean_items, errors = clean_stock_items()
-        if not recorded_by.strip():
+        if not recorded_by:
             errors.insert(0, "Enter the name of the person doing the count.")
         if errors:
             st.error("Please fix the stocktake before submitting:\n\n" + "\n".join(f"- {error}" for error in errors))
@@ -501,21 +518,29 @@ def render_stocktaking() -> None:
             st.error(f"Couldn’t send the stocktake to n8n: {exc}. Your entries are still here.")
 
 
+@st.fragment
 def render_rag_chat() -> None:
-    st.markdown("<div class='panel-title'>Ask Nexora</div><div class='panel-copy'>A question-answering assistant grounded in your Pinecone knowledge base. It does not record or change stock.</div>", unsafe_allow_html=True)
-    st.markdown("<div class='chat-heading'><strong>Knowledge assistant</strong><span>RAG · Pinecone · Bifrost</span></div>", unsafe_allow_html=True)
+    with st.container(key="chat_fab"):
+        with st.popover("Ask " + BRAND, icon=":material/forum:"):
+            chat_body()
+
+
+def chat_body() -> None:
+    st.markdown(f"**{BRAND} assistant**")
+    st.caption("Answers questions only. It does not record sales or stock.")
+    history_box = st.container(height=340)
     for message in st.session_state.messages:
-        with st.chat_message(message["role"]):
+        with history_box, st.chat_message(message["role"]):
             st.markdown(message["content"])
             if message.get("sources"):
                 st.caption("Sources · " + " · ".join(message["sources"]))
 
-    prompt = st.chat_input("Ask a question about Nexora, AI automation, or your knowledge base…", key="nexora_question")
+    prompt = st.chat_input("Type your question…", key="nexora_question")
     if prompt:
         st.session_state.messages.append({"role": "user", "content": prompt})
-        with st.chat_message("user"):
+        with history_box, st.chat_message("user"):
             st.markdown(prompt)
-        with st.chat_message("assistant"):
+        with history_box, st.chat_message("assistant"):
             try:
                 redis = redis_client()
                 rate_key, memory_key = keys_for(st.session_state.nexora_id)
@@ -539,13 +564,15 @@ def render_rag_chat() -> None:
                 redis.expire(memory_key, TTL_SECONDS)
                 st.session_state.messages.append({"role": "assistant", "content": answer, "sources": sources})
             except Exception as exc:
-                st.error(f"Nexora couldn’t reach a required service: {exc}")
+                st.error(f"The assistant couldn’t reach a required service: {exc}")
 
 
-if workspace == "Ask Nexora":
-    render_rag_chat()
-else:
+if workspace == "Stock taking":
     render_stocktaking()
+else:
+    render_sales()
+
+render_rag_chat()
 
 
 with st.expander("Connection status & session details", expanded=False):
