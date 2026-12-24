@@ -26,7 +26,11 @@ load_dotenv(Path(__file__).resolve().parent / ".env", override=False)
 TTL_SECONDS = 900
 RATE_LIMIT = 10
 MEMORY_TURNS = 12
+<<<<<<< HEAD
 MODEL = os.getenv("NEXORA_MODEL") or os.getenv("model") or "openai/gpt-4o-mini"
+=======
+MODEL = os.getenv("BIFROST_MODEL")
+>>>>>>> main
 EMBED_MODEL = os.getenv("NEXORA_EMBED_MODEL", "openai/text-embedding-3-small")
 PINECONE_INDEX_NAME = os.getenv("PINECONE_INDEX", "munya")
 PINECONE_NAMESPACE_NAME = os.getenv("PINECONE_NAMESPACE", "n8nrag")
@@ -640,6 +644,10 @@ def chat_body() -> None:
             st.markdown(message["content"])
             if message.get("sources"):
                 st.caption("Sources · " + " · ".join(message["sources"]))
+<<<<<<< HEAD
+=======
+# love yours
+>>>>>>> main
 
     prompt = st.chat_input("Type your question…", key="nexora_question")
     if prompt:
@@ -669,8 +677,13 @@ def chat_body() -> None:
                 redis.ltrim(memory_key, -MEMORY_TURNS * 2, -1)
                 redis.expire(memory_key, TTL_SECONDS)
                 st.session_state.messages.append({"role": "assistant", "content": answer, "sources": sources})
+<<<<<<< HEAD
             except Exception as exc:
                 st.error(f"The assistant couldn’t reach a required service: {exc}")
+=======
+                except Exception as exc:
+                st.error(f"Nexora couldn’t reach a required service: {exc}")
+>>>>>>> main
 
 
 if workspace == "Stock taking":
