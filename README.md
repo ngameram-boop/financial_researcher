@@ -1,6 +1,6 @@
 # Nexora AI workspace
 
-A Streamlit chat workspace for Nexora AI Technology. The app retrieves company context from Pinecone, sends answers through the Bifrost OpenAI compatible gateway, and uses Redis for a 10 request sliding window and short term conversation memory.
+A Streamlit stocktaking and question-answering workspace for Nexora AI Technology. Stock counts go through the supplied n8n webhook into Google Sheets. A separate RAG assistant answers questions from Pinecone; it does not record or change stock.
 
 ## Start
 
@@ -14,11 +14,14 @@ BIFROST_URL=http://localhost:9090
 BIFROST_OPENAI_VIRTUALKEY=...
 NEXORA_MODEL=provider/model-name
 NEXORA_EMBED_MODEL=openai/text-embedding-3-small
+N8N_WEBHOOK_URL=http://localhost:5678/webhook/e6b3f1d2-9a44-4b77-8c3a-5f209b7ae411
 REDIS_HOST=localhost
 REDIS_PORT=6379
 ```
 
 `PINECONE_INDEX` and `PINECONE_NAMESPACE` default to `munya` and `n8nrag`; environment values can override them. Nexora sends each question to Bifrost's embeddings endpoint, then queries the existing Pinecone vectors API. The default embedding model is `openai/text-embedding-3-small`, which returns 1536 dimensions. Set `NEXORA_EMBED_MODEL` to the exact model used by the n8n workflow that populated the index; matching the dimension alone does not guarantee compatible vectors. The chat model setting `NEXORA_MODEL` is optional; if omitted, the app uses the existing `model` variable, then `openai/gpt-4o-mini`.
+
+`N8N_WEBHOOK_URL` defaults to the production webhook path in the workflow you supplied. Activate that n8n workflow before submitting counts. If n8n runs on another host, set its reachable production webhook URL in the root `.env`. For manual n8n test runs, use the corresponding `/webhook-test/` URL only while the workflow is listening for a test event.
 
 From the repository root:
 
@@ -37,6 +40,13 @@ Redis can use the existing `01. RESOURCES REDIS/docker-compose.yml` setup. Start
 - Sliding window: at most 10 accepted requests per user session in the previous 900 seconds, checked atomically with a Redis Lua script.
 - Short term memory: stores the most recent 12 exchanges per session and expires 900 seconds after the latest message.
 
-Redis semantic caching is disabled. Query embeddings are generated through Bifrost only to retrieve matching vectors from Pinecone.
+## Stocktaking flow
+
+- Add a recorded-by name and count date.
+- Add or remove product lines, then enter each product, counted quantity, and total cost.
+- Nexora validates the count and posts the workflow's expected payload: `transaction_id`, `recorded_by`, `timestamp`, `items`, and `item_count`.
+- n8n expands the item lines and appends Product, Quantity, Total Cost, and Date to the configured Google Sheet.
+
+Stocktake submissions and RAG questions share the 10 requests / 900 seconds per-session Redis sliding window. Short-term RAG conversation memory expires after 900 seconds. Redis semantic caching is disabled; query embeddings are generated through Bifrost only to retrieve matching Pinecone vectors.
 
 The background canvas reacts to pointer movement and resizes with the viewport. No credentials are sent to the browser.
