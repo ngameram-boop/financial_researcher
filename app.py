@@ -436,8 +436,8 @@ def chat_body() -> None:
                 redis.ltrim(memory_key, -MEMORY_TURNS * 2, -1)
                 redis.expire(memory_key, TTL_SECONDS)
                 st.session_state.messages.append({"role": "assistant", "content": answer, "sources": sources})
-        except Exception as exc:
-            st.error(f"Nexora couldn’t reach a required service: {exc}")
+                except Exception as exc:
+                st.error(f"Nexora couldn’t reach a required service: {exc}")
 
 with st.expander("Connection status & session controls", expanded=False):
     c1, c2, c3, c4 = st.columns([1, 1, 1, 1])
