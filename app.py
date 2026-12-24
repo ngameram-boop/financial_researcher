@@ -691,3 +691,5 @@ with st.expander("Connection status & session details", expanded=False):
     if st.button("Start a fresh RAG conversation", key="reset_nexora_chat"):
         st.session_state.messages = []
         st.rerun()
+
+## munya radzi
