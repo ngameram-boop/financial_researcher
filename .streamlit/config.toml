@@ -1,9 +1,8 @@
 [theme]
-base = "dark"
-primaryColor = "#52751F"
-backgroundColor = "#080E10"
-secondaryBackgroundColor = "#101919"
-textColor = "#E8EEE9"
-borderColor = "#273735"
-baseRadius = "0.75rem"
-showWidgetBorder = true
+base="light"
+primaryColor="#1E40AF"
+backgroundColor="#F8FAFC"
+secondaryBackgroundColor="#FFFFFF"
+textColor="#0F172A"
+borderColor="#E2E8F0"
+baseRadius="10px"
