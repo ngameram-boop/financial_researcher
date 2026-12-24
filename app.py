@@ -225,8 +225,205 @@ if prompt:
             allowed, used, retry = consume_rate_limit(redis, rate_key)
             if not allowed:
                 st.warning(f"You’ve reached the 10 request limit for this 15 minute window. Try again in about {retry} seconds.")
-            else:
-                documents = retrieve(prompt)
+                return
+            with st.spinner("Sending sale…"):
+                submit_sale(payload)
+        except Exception as exc:
+            st.error(webhook_error_message(exc, "sales"))
+            return
+        st.session_state.sale_notice = f"Sale of {total:,.2f} sent to n8n · {sale_id[:8]}"
+        st.session_state.sale_rows = empty_sale_rows()
+        for key in list(st.session_state):
+            if key.startswith("sale_") and key.rsplit("_", 1)[-1] in {"product", "quantity", "unit_price"}:
+                st.session_state.pop(key, None)
+        del st.session_state["sale_id"]
+        st.rerun()
+
+
+def render_stocktaking() -> None:
+    st.markdown("<div class='panel-title'>New stocktake</div><div class='panel-copy'>Enter the person counting and add one line for every product.</div>", unsafe_allow_html=True)
+
+    first, second = st.columns([1.5, 1], gap="medium")
+    with first:
+        recorded_by = st.selectbox(
+            "Recorded by", STAFF, index=None, placeholder="Choose your name",
+            key="stock_recorded_by", on_change=update_stock_header, args=("recorded_by",),
+        )
+    with second:
+        stock_date = st.date_input(
+            "Count date",
+            key="stock_date",
+            on_change=update_stock_header,
+            args=("date",),
+        )
+
+    metrics_slot = st.empty()
+
+    with st.container(border=True):
+        st.markdown("<div class='panel-title'>Counted items</div><div class='panel-copy'>Quantity is the physical count. Total cost is the value for that product line in your sheet’s currency.</div>", unsafe_allow_html=True)
+        st.markdown("<div class='stock-line-head'>Product details</div>", unsafe_allow_html=True)
+        for index, (row_id, row) in enumerate(list(st.session_state.stock_rows.items()), start=1):
+            product_key = f"stock_{row_id}_product"
+            quantity_key = f"stock_{row_id}_quantity"
+            cost_key = f"stock_{row_id}_total_cost"
+            if product_key not in st.session_state:
+                st.session_state[product_key] = row["product"]
+            if quantity_key not in st.session_state:
+                st.session_state[quantity_key] = row["quantity"]
+            if cost_key not in st.session_state:
+                st.session_state[cost_key] = row["total_cost"]
+
+            product_col, quantity_col, cost_col, remove_col = st.columns([2.1, 0.85, 1, 0.78], vertical_alignment="bottom", gap="small")
+            with product_col:
+                st.text_input(
+                    f"Product {index}",
+                    placeholder="Scan or enter product name",
+                    key=product_key,
+                    on_change=update_stock_row,
+                    args=(row_id, "product"),
+                )
+            with quantity_col:
+                st.number_input(
+                    f"Quantity {index}",
+                    min_value=0,
+                    step=1,
+                    format="%d",
+                    key=quantity_key,
+                    on_change=update_stock_row,
+                    args=(row_id, "quantity"),
+                )
+            with cost_col:
+                st.number_input(
+                    f"Total cost {index}",
+                    min_value=0.0,
+                    step=0.01,
+                    format="%.2f",
+                    key=cost_key,
+                    on_change=update_stock_row,
+                    args=(row_id, "total_cost"),
+                )
+            with remove_col:
+                st.button(
+                    "Remove",
+                    key=f"remove_stock_{row_id}",
+                    icon=":material/delete:",
+                    on_click=remove_stock_row,
+                    args=(row_id,),
+                    help=f"Remove product line {index}",
+                )
+
+        st.button("Add product line", key="add_stock_line", icon=":material/add:", on_click=add_stock_row)
+
+    lines = [row for row in st.session_state.stock_rows.values() if str(row.get("product", "")).strip()]
+    total_units = sum(int(row.get("quantity", 0) or 0) for row in lines)
+    total_cost = sum(float(row.get("total_cost", 0.0) or 0.0) for row in lines)
+    with metrics_slot.container():
+        metric_cols = st.columns(3, gap="small")
+        metric_cols[0].metric("Product lines", f"{len(lines):,}", border=True)
+        metric_cols[1].metric("Units counted", f"{total_units:,}", border=True)
+        metric_cols[2].metric("Stock value", f"{total_cost:,.2f}", border=True)
+
+    left, right = st.columns([1.6, 0.8], gap="medium")
+    with left:
+        st.caption("The line count and totals update as you enter products. Rows with no product or count are ignored.")
+        last = st.session_state.recent_stocktakes[:3]
+        if last:
+            st.markdown("<div class='panel-title' style='margin-top:18px'>Recent submissions</div><div class='panel-copy'>Submitted from this browser session</div>", unsafe_allow_html=True)
+            for record in last:
+                safe_recorder = html.escape(str(record["recorded_by"]))
+                st.markdown(
+                    f"<div class='recent-item'><div class='recent-title'>{record['item_count']} product lines · {record['units']:,} units · {record['total_cost']:,.2f}</div><div class='recent-meta'>{record['date']} &nbsp; / &nbsp; {safe_recorder} &nbsp; / &nbsp; {record['transaction_id'][:8]}</div></div>",
+                    unsafe_allow_html=True,
+                )
+        if "last_stocktake" in st.session_state:
+            record = st.session_state.last_stocktake
+            st.success(f"Stocktake sent to the n8n workflow · {record['item_count']} product lines · transaction {record['transaction_id'][:8]}.")
+
+    with right:
+        with st.container(border=True, key="stock_submit_panel"):
+            st.markdown("<div class='panel-title'>Ready to reconcile?</div><div class='panel-copy'>Submitting sends each product line to the configured n8n webhook. n8n appends it to the stock sheet.</div>", unsafe_allow_html=True)
+            st.metric("Lines going to sheet", f"{len(lines):,}")
+            st.metric("Total stock value", f"{total_cost:,.2f}")
+            submitted = st.button(
+                "Submit stocktake",
+                key="submit_stocktake",
+                icon=":material/cloud_upload:",
+                type="primary",
+                width="stretch",
+                disabled=not lines or not valid_webhook_url(N8N_WEBHOOK_URL),
+            )
+            st.caption("Uses the 10 requests / 15 min Redis limit. Keep the n8n workflow active.")
+            if not valid_webhook_url(N8N_WEBHOOK_URL):
+                st.info("Add N8N_WEBHOOK_URL to the repository .env to enable stock submissions.")
+
+    if submitted:
+        clean_items, errors = clean_stock_items()
+        if not recorded_by:
+            errors.insert(0, "Enter the name of the person doing the count.")
+        if errors:
+            st.error("Please fix the stocktake before submitting:\n\n" + "\n".join(f"- {error}" for error in errors))
+            return
+        progress = None
+        try:
+            redis = redis_client()
+            rate_key, _ = keys_for(st.session_state.nexora_id)
+            allowed, _, retry = consume_rate_limit(redis, rate_key)
+            if not allowed:
+                st.warning(f"You’ve reached the 10 request limit for this 15 minute window. Try again in about {retry} seconds.")
+                return
+            progress = st.status("Sending the stocktake to n8n", expanded=True)
+            progress.write("Posting validated product lines to the stock webhook…")
+            summary = submit_stocktake(recorded_by, stock_date, clean_items)
+            progress.update(label="Stocktake delivered to n8n", state="complete", expanded=False)
+            st.session_state.last_stocktake = summary
+            st.session_state.recent_stocktakes.insert(0, summary)
+            st.session_state.recent_stocktakes = st.session_state.recent_stocktakes[:5]
+            st.session_state.stocktake_reset_pending = True
+            st.rerun()
+        except httpx.HTTPStatusError as exc:
+            if progress:
+                progress.update(label="Stocktake could not be delivered", state="error", expanded=True)
+            st.error(webhook_error_message(exc, "stock"))
+        except Exception as exc:
+            if progress:
+                progress.update(label="Stocktake could not be delivered", state="error", expanded=True)
+            st.error(webhook_error_message(exc, "stock"))
+
+
+@st.fragment
+def render_rag_chat() -> None:
+    with st.container(key="chat_fab"):
+        with st.popover("Ask " + BRAND, icon=":material/forum:"):
+            chat_body()
+
+
+def chat_body() -> None:
+    st.markdown(f"**{BRAND} assistant**")
+    st.caption("Answers questions only. It does not record sales or stock.")
+    history_box = st.container(height=340)
+    for message in st.session_state.messages:
+        with history_box, st.chat_message(message["role"]):
+            st.markdown(message["content"])
+            if message.get("sources"):
+                st.caption("Sources · " + " · ".join(message["sources"]))
+# love yours
+
+    prompt = st.chat_input("Type your question…", key="nexora_question")
+    if prompt:
+        st.session_state.messages.append({"role": "user", "content": prompt})
+        with history_box, st.chat_message("user"):
+            st.markdown(prompt)
+        with history_box, st.chat_message("assistant"):
+            try:
+                redis = redis_client()
+                rate_key, memory_key = keys_for(st.session_state.nexora_id)
+                allowed, _, retry = consume_rate_limit(redis, rate_key)
+                if not allowed:
+                    st.warning(f"You’ve reached the 10 request limit for this 15 minute window. Try again in about {retry} seconds.")
+                    return
+                with st.status("Searching your knowledge base", type="compact") as progress:
+                    documents = retrieve(prompt)
+                    progress.update(label="Context found · preparing an answer", state="complete")
                 past = redis.lrange(memory_key, 0, MEMORY_TURNS * 2 - 1)
                 history = [json.loads(item) for item in reversed(past)]
                 answer = generate(prompt, documents, history)
