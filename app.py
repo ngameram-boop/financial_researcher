@@ -9,9 +9,9 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
-import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
 from openai import OpenAI
@@ -30,11 +30,8 @@ MODEL = os.getenv("NEXORA_MODEL") or os.getenv("model") or "openai/gpt-4o-mini"
 EMBED_MODEL = os.getenv("NEXORA_EMBED_MODEL", "openai/text-embedding-3-small")
 PINECONE_INDEX_NAME = os.getenv("PINECONE_INDEX", "munya")
 PINECONE_NAMESPACE_NAME = os.getenv("PINECONE_NAMESPACE", "n8nrag")
-STOCK_WEBHOOK_ID = "e6b3f1d2-9a44-4b77-8c3a-5f209b7ae411"
-
 BRAND = "QYOIR"
 STAFF = ["Munyaradzi Ngamera", "Takudzwa Machiya", "Brad Manangazira"]
-SALES_WEBHOOK_ID = "229f8124-3d13-4de9-b894-8ce81828a169"
 
 st.set_page_config(
     page_title=f"{BRAND} · Business workspace",
@@ -50,10 +47,16 @@ def env(name: str, default: str = "") -> str:
 
 N8N_WEBHOOK_URL = env(
     "N8N_WEBHOOK_URL",
-    f"https://n8n.srv1979445.hstgr.cloud/webhook/{STOCK_WEBHOOK_ID}",
 )
+SALES_WEBHOOK_URL = env("N8N_SALES_WEBHOOK_URL")
 
-SALES_WEBHOOK_URL = env("N8N_SALES_WEBHOOK_URL", f"https://n8n.srv1979445.hstgr.cloud/webhook/{SALES_WEBHOOK_ID}")
+
+def valid_webhook_url(value: str) -> bool:
+    try:
+        parsed = urlsplit(value)
+        return parsed.scheme in {"http", "https"} and bool(parsed.hostname)
+    except ValueError:
+        return False
 
 
 @st.cache_resource(show_spinner=False)
@@ -177,6 +180,51 @@ def update_stock_row(row_id: str, field: str) -> None:
     st.session_state.stock_rows[row_id][field] = st.session_state[widget_key]
 
 
+def empty_sale_rows() -> dict[str, dict[str, Any]]:
+    return {uuid.uuid4().hex[:10]: {"product": "", "quantity": 1, "unit_price": 0.0}}
+
+
+def add_sale_row() -> None:
+    st.session_state.sale_rows[uuid.uuid4().hex[:10]] = {"product": "", "quantity": 1, "unit_price": 0.0}
+
+
+def update_sale_row(row_id: str, field: str) -> None:
+    st.session_state.sale_rows[row_id][field] = st.session_state[f"sale_{row_id}_{field}"]
+
+
+def remove_sale_row(row_id: str) -> None:
+    if len(st.session_state.sale_rows) == 1:
+        st.session_state.sale_rows[row_id] = {"product": "", "quantity": 1, "unit_price": 0.0}
+        for field, value in (("product", ""), ("quantity", 1), ("unit_price", 0.0)):
+            st.session_state[f"sale_{row_id}_{field}"] = value
+        return
+    st.session_state.sale_rows.pop(row_id, None)
+    for field in ("product", "quantity", "unit_price"):
+        st.session_state.pop(f"sale_{row_id}_{field}", None)
+
+
+def clean_sale_items() -> tuple[list[dict[str, Any]], list[str]]:
+    items: list[dict[str, Any]] = []
+    errors: list[str] = []
+    for index, row in enumerate(st.session_state.sale_rows.values(), start=1):
+        product = str(row.get("product", "") or "").strip()
+        quantity = int(row.get("quantity", 1) or 0)
+        price = float(row.get("unit_price", 0.0) or 0.0)
+        if not product and price == 0:
+            continue
+        if not product:
+            errors.append(f"Line {index}: enter a product name.")
+        if quantity <= 0:
+            errors.append(f"Line {index}: quantity must be greater than zero.")
+        if price <= 0:
+            errors.append(f"Line {index}: unit price must be greater than zero.")
+        if product and quantity > 0 and price > 0:
+            items.append({"product": product, "quantity": quantity, "unit_price": round(price, 2), "line_total": round(quantity * price, 2)})
+    if not items and not errors:
+        errors.append("Add at least one product with a quantity and price before completing the sale.")
+    return items, errors
+
+
 def remove_stock_row(row_id: str) -> None:
     if len(st.session_state.stock_rows) == 1:
         st.session_state.stock_rows[row_id] = {"product": "", "quantity": 0, "total_cost": 0.0}
@@ -211,6 +259,8 @@ def clean_stock_items() -> tuple[list[dict[str, Any]], list[str]]:
 
 
 def submit_stocktake(recorded_by: str, stock_date: dt.date, items: list[dict[str, Any]]) -> dict[str, Any]:
+    if not valid_webhook_url(N8N_WEBHOOK_URL):
+        raise ValueError("Set N8N_WEBHOOK_URL to the production stock webhook URL from your n8n Webhook node.")
     transaction_id = str(uuid.uuid4())
     recorded_at = dt.datetime.combine(stock_date, dt.datetime.now().time()).astimezone().isoformat()
     payload = {
@@ -230,6 +280,27 @@ def submit_stocktake(recorded_by: str, stock_date: dt.date, items: list[dict[str
         "units": sum(int(item["quantity"]) for item in items),
         "total_cost": sum(float(item["total_cost"]) for item in items),
     }
+
+
+def submit_sale(payload: dict[str, Any]) -> None:
+    if not valid_webhook_url(SALES_WEBHOOK_URL):
+        raise ValueError("Set N8N_SALES_WEBHOOK_URL to the production sales webhook URL from your n8n Webhook node.")
+    response = httpx.post(SALES_WEBHOOK_URL, json=payload, timeout=45)
+    response.raise_for_status()
+
+
+def webhook_error_message(exc: Exception, workflow: str) -> str:
+    variable = "N8N_SALES_WEBHOOK_URL" if workflow == "sales" else "N8N_WEBHOOK_URL"
+    if isinstance(exc, ValueError):
+        return f"{exc} Your entries are still here."
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code if exc.response is not None else "unknown"
+        return f"n8n returned HTTP {code}. Check that the {workflow} workflow is active and that its webhook path matches the URL in your .env. Your entries are still here."
+    if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout)):
+        if isinstance(exc, httpx.ConnectError) and "getaddrinfo" in str(exc).lower():
+            return f"Nexora couldn’t resolve the n8n hostname for the {workflow} webhook. Check {variable} in the repository .env and use the reachable production webhook URL (including https://). Your entries are still here."
+        return f"Nexora couldn’t connect to the {workflow} webhook. Check that the n8n host is online and reachable from this computer. Your entries are still here."
+    return f"Couldn’t send the {workflow} to n8n: {exc}. Your entries are still here."
 
 
 def status() -> tuple[bool, bool, bool]:
@@ -293,6 +364,8 @@ if "stock_date" not in st.session_state:
     st.session_state.stock_date = st.session_state.stock_header["date"]
 if "recent_stocktakes" not in st.session_state:
     st.session_state.recent_stocktakes = []
+if "sale_rows" not in st.session_state:
+    st.session_state.sale_rows = empty_sale_rows()
 
 if st.session_state.pop("stocktake_reset_pending", False):
     old_ids = list(st.session_state.stock_rows)
@@ -315,41 +388,59 @@ workspace = st.segmented_control(
 
 
 def render_sales() -> None:
-    version = st.session_state.setdefault("sale_version", 0)
     sale_id = st.session_state.setdefault("sale_id", str(uuid.uuid4()))
     if notice := st.session_state.pop("sale_notice", None):
         st.success(notice)
-    left, right = st.columns([2, 1], gap="medium")
-    with left, st.container(border=True):
-        st.markdown("<div class='panel-title'>New sale</div><div class='panel-copy'>Add a row for each product sold.</div>", unsafe_allow_html=True)
+    st.markdown("<div class='panel-title'>New sale</div><div class='panel-copy'>Record the cashier and add a line for every product sold.</div>", unsafe_allow_html=True)
+    cashier_col, date_col = st.columns([1.5, 1], gap="medium")
+    with cashier_col:
         cashier = st.selectbox("Cashier", STAFF, index=None, placeholder="Choose your name", key="sale_cashier")
-        rows = st.data_editor(
-            pd.DataFrame([{"product": "", "quantity": 1, "unit_price": 0.0}]),
-            key=f"sale_editor_{version}", num_rows="dynamic", hide_index=True, width="stretch",
-            column_config={
-                "product": st.column_config.TextColumn("Product", width="large"),
-                "quantity": st.column_config.NumberColumn("Qty", min_value=1, step=1, default=1),
-                "unit_price": st.column_config.NumberColumn("Unit price", min_value=0.0, step=0.01, format="%.2f", default=0.0),
-            },
-        )
+    with date_col:
+        sale_date = st.date_input("Sale date", key="sale_date", value=dt.date.today())
 
-    items, errors = [], []
-    for number, row in enumerate(rows.to_dict("records"), start=1):
-        product = "" if pd.isna(row["product"]) else str(row["product"]).strip()
-        quantity = 0 if pd.isna(row["quantity"]) else int(row["quantity"])
-        price = 0.0 if pd.isna(row["unit_price"]) else float(row["unit_price"])
-        if not product and price == 0:
-            continue
-        if not product or quantity <= 0 or price <= 0:
-            errors.append(f"Row {number}: enter a product, quantity and price.")
-            continue
-        items.append({"product": product, "quantity": quantity, "unit_price": round(price, 2), "line_total": round(quantity * price, 2)})
+    metrics_slot = st.empty()
+    with st.container(border=True):
+        st.markdown("<div class='panel-title'>Sold items</div><div class='panel-copy'>Enter the product, quantity sold and unit selling price for each line.</div>", unsafe_allow_html=True)
+        for index, (row_id, row) in enumerate(list(st.session_state.sale_rows.items()), start=1):
+            product_key = f"sale_{row_id}_product"
+            quantity_key = f"sale_{row_id}_quantity"
+            price_key = f"sale_{row_id}_unit_price"
+            for key, field in ((product_key, "product"), (quantity_key, "quantity"), (price_key, "unit_price")):
+                if key not in st.session_state:
+                    st.session_state[key] = row[field]
+            product_col, quantity_col, price_col, remove_col = st.columns([2.1, 0.85, 1, 0.78], vertical_alignment="bottom", gap="small")
+            with product_col:
+                st.text_input(f"Product {index}", placeholder="Scan or enter product name", key=product_key, on_change=update_sale_row, args=(row_id, "product"))
+            with quantity_col:
+                st.number_input(f"Quantity {index}", min_value=1, step=1, format="%d", key=quantity_key, on_change=update_sale_row, args=(row_id, "quantity"))
+            with price_col:
+                st.number_input(f"Unit price {index}", min_value=0.0, step=0.01, format="%.2f", key=price_key, on_change=update_sale_row, args=(row_id, "unit_price"))
+            with remove_col:
+                st.button("Remove", key=f"remove_sale_{row_id}", icon=":material/delete:", on_click=remove_sale_row, args=(row_id,), help=f"Remove product line {index}")
+        st.button("Add product line", key="add_sale_line", icon=":material/add:", on_click=add_sale_row)
+
+    items, errors = clean_sale_items()
     total = round(sum(item["line_total"] for item in items), 2)
+    units = sum(item["quantity"] for item in items)
+    with metrics_slot.container():
+        metric_cols = st.columns(3, gap="small")
+        metric_cols[0].metric("Product lines", f"{len(items):,}", border=True)
+        metric_cols[1].metric("Units sold", f"{units:,}", border=True)
+        metric_cols[2].metric("Sale total", f"{total:,.2f}", border=True)
 
-    with right, st.container(border=True):
-        st.metric("Sale total", f"{total:,.2f}")
-        st.caption(f"{len(items)} product lines · {sum(i['quantity'] for i in items):,} units")
-        clicked = st.button("Complete sale", type="primary", width="stretch", icon=":material/check_circle:", disabled=not items)
+    left, right = st.columns([1.6, 0.8], gap="medium")
+    with left:
+        st.caption("Line count and totals update as you enter products. Empty rows are ignored.")
+    with right:
+        with st.container(border=True, key="sale_submit_panel"):
+            st.markdown("<div class='panel-title'>Ready to complete?</div><div class='panel-copy'>Submitting sends this sale to the configured sales workflow.</div>", unsafe_allow_html=True)
+            st.metric("Lines going to sheet", f"{len(items):,}")
+            st.metric("Sale total", f"{total:,.2f}")
+            sales_url_ready = valid_webhook_url(SALES_WEBHOOK_URL)
+            clicked = st.button("Complete sale", type="primary", width="stretch", icon=":material/check_circle:", disabled=not items or not sales_url_ready)
+            st.caption("Uses the shared 10 requests / 15 min Redis limit. Keep the n8n sales workflow active.")
+            if not sales_url_ready:
+                st.info("Add N8N_SALES_WEBHOOK_URL to the repository .env to enable sale submissions.")
 
     if clicked:
         if not cashier:
@@ -359,17 +450,26 @@ def render_sales() -> None:
             return
         payload = {
             "transaction_id": sale_id, "cashier": cashier,
-            "timestamp": dt.datetime.now().astimezone().isoformat(),
+            "timestamp": dt.datetime.combine(sale_date, dt.datetime.now().time()).astimezone().isoformat(),
             "items": items, "item_count": len(items), "total": total,
         }
         try:
+            redis = redis_client()
+            rate_key, _ = keys_for(st.session_state.nexora_id)
+            allowed, _, retry = consume_rate_limit(redis, rate_key)
+            if not allowed:
+                st.warning(f"You’ve reached the 10 request limit for this 15 minute window. Try again in about {retry} seconds.")
+                return
             with st.spinner("Sending sale…"):
-                httpx.post(SALES_WEBHOOK_URL, json=payload, timeout=45).raise_for_status()
+                submit_sale(payload)
         except Exception as exc:
-            st.error(f"The sale was not confirmed: {exc}. Your entries are still here. Check the sheet before retrying.")
+            st.error(webhook_error_message(exc, "sales"))
             return
         st.session_state.sale_notice = f"Sale of {total:,.2f} sent to n8n · {sale_id[:8]}"
-        st.session_state.sale_version += 1
+        st.session_state.sale_rows = empty_sale_rows()
+        for key in list(st.session_state):
+            if key.startswith("sale_") and key.rsplit("_", 1)[-1] in {"product", "quantity", "unit_price"}:
+                st.session_state.pop(key, None)
         del st.session_state["sale_id"]
         st.rerun()
 
@@ -484,9 +584,11 @@ def render_stocktaking() -> None:
                 icon=":material/cloud_upload:",
                 type="primary",
                 width="stretch",
-                disabled=not lines,
+                disabled=not lines or not valid_webhook_url(N8N_WEBHOOK_URL),
             )
             st.caption("Uses the 10 requests / 15 min Redis limit. Keep the n8n workflow active.")
+            if not valid_webhook_url(N8N_WEBHOOK_URL):
+                st.info("Add N8N_WEBHOOK_URL to the repository .env to enable stock submissions.")
 
     if submitted:
         clean_items, errors = clean_stock_items()
@@ -495,6 +597,7 @@ def render_stocktaking() -> None:
         if errors:
             st.error("Please fix the stocktake before submitting:\n\n" + "\n".join(f"- {error}" for error in errors))
             return
+        progress = None
         try:
             redis = redis_client()
             rate_key, _ = keys_for(st.session_state.nexora_id)
@@ -502,20 +605,23 @@ def render_stocktaking() -> None:
             if not allowed:
                 st.warning(f"You’ve reached the 10 request limit for this 15 minute window. Try again in about {retry} seconds.")
                 return
-            with st.status("Sending the stocktake to n8n", expanded=True) as progress:
-                progress.write("Posting validated product lines to the stock webhook…")
-                summary = submit_stocktake(recorded_by, stock_date, clean_items)
-                progress.update(label="Stocktake delivered to n8n", state="complete", expanded=False)
+            progress = st.status("Sending the stocktake to n8n", expanded=True)
+            progress.write("Posting validated product lines to the stock webhook…")
+            summary = submit_stocktake(recorded_by, stock_date, clean_items)
+            progress.update(label="Stocktake delivered to n8n", state="complete", expanded=False)
             st.session_state.last_stocktake = summary
             st.session_state.recent_stocktakes.insert(0, summary)
             st.session_state.recent_stocktakes = st.session_state.recent_stocktakes[:5]
             st.session_state.stocktake_reset_pending = True
             st.rerun()
         except httpx.HTTPStatusError as exc:
-            code = exc.response.status_code if exc.response is not None else "unknown"
-            st.error(f"n8n rejected the stocktake (HTTP {code}). Your entries are still here. Check the webhook URL and active workflow.")
+            if progress:
+                progress.update(label="Stocktake could not be delivered", state="error", expanded=True)
+            st.error(webhook_error_message(exc, "stock"))
         except Exception as exc:
-            st.error(f"Couldn’t send the stocktake to n8n: {exc}. Your entries are still here.")
+            if progress:
+                progress.update(label="Stocktake could not be delivered", state="error", expanded=True)
+            st.error(webhook_error_message(exc, "stock"))
 
 
 @st.fragment
@@ -580,7 +686,7 @@ with st.expander("Connection status & session details", expanded=False):
     c1.markdown("**Redis ready**" if redis_ok else "**Redis unavailable**")
     c2.markdown("**Pinecone configured**" if pinecone_configured else "**Pinecone needs a key**")
     c3.markdown("**Bifrost key set**" if bifrost_configured else "**Bifrost needs a key**")
-    c4.markdown("**n8n URL set**" if N8N_WEBHOOK_URL else "**n8n URL missing**")
+    c4.markdown("**Stock webhook set**" if valid_webhook_url(N8N_WEBHOOK_URL) else "**Stock webhook missing**")
     st.caption(f"Stock webhook: configured n8n endpoint · {PINECONE_INDEX_NAME} / {PINECONE_NAMESPACE_NAME} · TTL 900 seconds · request limit 10 per 900 seconds per browser session.")
     if st.button("Start a fresh RAG conversation", key="reset_nexora_chat"):
         st.session_state.messages = []

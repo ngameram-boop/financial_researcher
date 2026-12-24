@@ -14,14 +14,15 @@ BIFROST_URL=http://localhost:9090
 BIFROST_OPENAI_VIRTUALKEY=...
 NEXORA_MODEL=provider/model-name
 NEXORA_EMBED_MODEL=openai/text-embedding-3-small
-N8N_WEBHOOK_URL=http://localhost:5678/webhook/e6b3f1d2-9a44-4b77-8c3a-5f209b7ae411
+N8N_WEBHOOK_URL=https://your-n8n-host/webhook/your-stock-webhook-id
+N8N_SALES_WEBHOOK_URL=https://your-n8n-host/webhook/your-sales-webhook-id
 REDIS_HOST=localhost
 REDIS_PORT=6379
 ```
 
 `PINECONE_INDEX` and `PINECONE_NAMESPACE` default to `munya` and `n8nrag`; environment values can override them. Nexora sends each question to Bifrost's embeddings endpoint, then queries the existing Pinecone vectors API. The default embedding model is `openai/text-embedding-3-small`, which returns 1536 dimensions. Set `NEXORA_EMBED_MODEL` to the exact model used by the n8n workflow that populated the index; matching the dimension alone does not guarantee compatible vectors. The chat model setting `NEXORA_MODEL` is optional; if omitted, the app uses the existing `model` variable, then `openai/gpt-4o-mini`.
 
-`N8N_WEBHOOK_URL` defaults to the production webhook path in the workflow you supplied. Activate that n8n workflow before submitting counts. If n8n runs on another host, set its reachable production webhook URL in the root `.env`. For manual n8n test runs, use the corresponding `/webhook-test/` URL only while the workflow is listening for a test event.
+Set both webhook variables to the Production URL shown by each n8n Webhook node. The app deliberately does not guess an n8n hostname: a bad or unreachable hostname causes the `getaddrinfo failed` error. Activate each workflow before submitting. For manual test runs, use the corresponding `/webhook-test/` URL only while that workflow is listening for a test event. If you have not created a sales workflow yet, Sales stays available as an entry form and its submit action remains disabled until `N8N_SALES_WEBHOOK_URL` is set.
 
 From the repository root:
 
@@ -46,6 +47,13 @@ Redis can use the existing `01. RESOURCES REDIS/docker-compose.yml` setup. Start
 - Add or remove product lines, then enter each product, counted quantity, and total cost.
 - Nexora validates the count and posts the workflow's expected payload: `transaction_id`, `recorded_by`, `timestamp`, `items`, and `item_count`.
 - n8n expands the item lines and appends Product, Quantity, Total Cost, and Date to the configured Google Sheet.
+
+## Sales flow
+
+- Add a cashier and sale date.
+- Add or remove product lines with quantity and unit selling price.
+- Nexora validates each line and posts `transaction_id`, `cashier`, `timestamp`, `items`, `item_count`, and `total` to `N8N_SALES_WEBHOOK_URL`.
+- Both sales and stocktake submissions share the 10 requests / 900 seconds per-session Redis sliding window.
 
 Stocktake submissions and RAG questions share the 10 requests / 900 seconds per-session Redis sliding window. Short-term RAG conversation memory expires after 900 seconds. Redis semantic caching is disabled; query embeddings are generated through Bifrost only to retrieve matching Pinecone vectors.
 
